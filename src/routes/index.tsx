@@ -1,23 +1,79 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute } from '@tanstack/react-router';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { ArrowDownToLine, Printer, RotateCcw, Type, ImagePlus, Upload, Check, ChevronLeft, ChevronRight, SlidersHorizontal, Info, X, Leaf, LayoutGrid, FileText, Minus, Plus, ScanLine } from 'lucide-react';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { Switch } from '@/components/ui/switch';
+import { DEFAULTS, FONTS, getLayout, parseNames, type TagSettings } from '@/lib/tag-layout';
+import { makePdf, renderTag } from '@/lib/tag-render';
 
-// The home route ships no og:image, so serve-time hosting can inject the
-// project's social preview (explicit og:image or latest screenshot).
-export const Route = createFileRoute("/")({
+export const Route = createFileRoute('/')({
+  head: () => ({ meta: [{ title: 'Buffet Tag Print — Beautiful tags, ready to serve' }, { name: 'description', content: 'Design buffet labels with custom fonts, colors, images and logos. Download 600 dpi PDFs or print on A4.' }, { property: 'og:title', content: 'Buffet Tag Print' }, { property: 'og:description', content: 'Beautiful buffet tags, designed by you. Ready to print on A4.' }, { property: 'og:type', content: 'website' }, { name: 'twitter:card', content: 'summary_large_image' }] }),
   component: Index,
 });
-
-// IMPORTANT: Replace this placeholder. See ./README.md for routing conventions.
+const EXAMPLES = 'Garden Salad\nCreamy Tomato Soup\nGrilled Chicken\nHerb Roasted Potatoes\nVegetable Biryani\nChocolate Mousse';
+function Choice({ label, value, options, onChange }: { label: string; value: string; options: string[]; onChange: (value: string) => void }) {
+  return <Select value={value} onValueChange={onChange}><SelectTrigger aria-label={label}><SelectValue /></SelectTrigger><SelectContent>{options.map(option => <SelectItem key={option} value={option}>{option}</SelectItem>)}</SelectContent></Select>;
+}
+function Section({ icon, title, children, badge }: { icon: ReactNode; title: string; children: ReactNode; badge?: string }) { return <section className="editor-section"><h2>{icon}{title}{badge && <span className="section-badge">{badge}</span>}</h2>{children}</section>; }
+function TagCanvas({ name, settings }: { name: string; settings: TagSettings }) {
+  const ref = useRef<HTMLCanvasElement>(null);
+  const [error, setError] = useState(false);
+  useEffect(() => { let active = true; const canvas = document.createElement('canvas'); renderTag(canvas, name, settings).then(() => { if (!active || !ref.current) return; ref.current.width = canvas.width; ref.current.height = canvas.height; ref.current.getContext('2d')?.drawImage(canvas, 0, 0); setError(false); }).catch(() => { if (active) setError(true); }); return () => { active = false; }; }, [name, settings]);
+  return <div className={`tag-preview ${settings.guides ? 'with-guides' : ''}`} style={{ aspectRatio: `${settings.width}/${settings.height}` }}><canvas ref={ref} role="img" aria-label={`Tag: ${name}`} />{error && <span className="render-error">Image could not be loaded. Try another file.</span>}</div>;
+}
 function Index() {
-  return (
-    <div
-      className="flex min-h-screen items-center justify-center"
-      style={{ backgroundColor: "#fcfbf8" }}
-    >
-      <img
-        data-lovable-blank-page-placeholder="REMOVE_THIS"
-        src="https://cdn.gpteng.co/blank-app-v1.svg"
-        alt="Your app will live here!"
-      />
-    </div>
-  );
+  const [settings, setSettings] = useState<TagSettings>(DEFAULTS);
+  const [text, setText] = useState(EXAMPLES);
+  const [page, setPage] = useState(0);
+  const [tab, setTab] = useState('design');
+  const [busy, setBusy] = useState(false);
+  const [ready, setReady] = useState(false);
+  const [message, setMessage] = useState('');
+  const [zoom, setZoom] = useState(100);
+  const [pdfBlob, setPdfBlob] = useState<Blob | null>(null);
+  useEffect(() => { setReady(true); }, []);
+  useEffect(() => { setPage(0); setPdfBlob(null); }, [text, settings]);
+  const names = parseNames(text), layout = getLayout(settings), pages = layout.capacity ? Math.ceil(names.length / layout.capacity) : 0;
+  const currentPage = Math.min(page, Math.max(0, pages - 1));
+  const change = <K extends keyof TagSettings>(key: K, value: TagSettings[K]) => setSettings(s => ({ ...s, [key]: value }));
+  const numberField = (key: 'width' | 'height' | 'gap' | 'fontSize' | 'logoSize', label: string, min: number, max: number, suffix: string) => <label className="field-label">{label}<span className="number-input"><input aria-label={label} type="number" min={min} max={max} value={settings[key]} onChange={e => change(key, Math.min(max, Math.max(min, Number(e.target.value) || min)))} /><span>{suffix}</span></span></label>;
+  async function upload(file: File | undefined, key: 'image' | 'logo') {
+    if (!file) return; if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type)) { setMessage('Please choose a PNG, JPG, or WebP image.'); return; }
+    if (file.size > 15 * 1024 * 1024) { setMessage('Please choose an image smaller than 15 MB.'); return; }
+    const url = URL.createObjectURL(file);
+    try { const image = new Image(); image.src = url; await image.decode(); change(key, url); setMessage(''); } catch { URL.revokeObjectURL(url); setMessage('This image could not be opened. Please try another file.'); }
+  }
+  function download(blob: Blob) { const url = URL.createObjectURL(blob); const a = document.createElement('a'); a.href = url; a.download = 'buffet-tags.pdf'; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 30000); }
+  async function exportPdf() { if (pdfBlob) { download(pdfBlob); return; } setBusy(true); setMessage(''); try { const blob = await makePdf(names, settings); setPdfBlob(blob); download(blob); setMessage('Your PDF is ready. If it didn’t download, click Download PDF again.'); } catch { setMessage('We couldn’t create the PDF. Check your images and try again.'); } finally { setBusy(false); } }
+  async function printTags() {
+    const win = window.open('', '_blank'); if (!win) { setMessage('Allow pop-ups to open the print view.'); return; }
+    win.document.write('<!DOCTYPE html><html><head><title>Buffet tags — Print</title></head><body><p>Preparing your tags…</p></body></html>');
+    setBusy(true);
+    try {
+      const tagImages: string[] = [];
+      for (const name of names) { const canvas = await renderTag(document.createElement('canvas'), name, settings, 600); tagImages.push(canvas.toDataURL('image/png')); canvas.width = 0; }
+      win.document.head.insertAdjacentHTML('beforeend', `<style>@page{size:A4 ${settings.landscape ? 'landscape' : 'portrait'};margin:0}*{box-sizing:border-box}body{margin:0} .sheet{width:${layout.pageWidth}mm;height:${layout.pageHeight}mm;padding-top:${layout.top}mm;padding-left:${layout.left}mm;display:grid;grid-template-columns:repeat(${layout.columns},${settings.width}mm);grid-auto-rows:${settings.height}mm;gap:${settings.gap}mm;align-content:start;break-after:page}.sheet:last-child{break-after:auto}img{width:${settings.width}mm;height:${settings.height}mm;${settings.guides ? 'outline:.1mm dashed #999;' : ''}}@media screen{body{background:#eee}.sheet{background:white;margin:12px auto}.print-button{display:block;margin:12px auto;padding:10px 20px}}@media print{.print-button{display:none}} </style>`);
+      win.document.body.innerHTML = '<button class="print-button" onclick="window.print()">Print tags</button>' + Array.from({ length: pages }, (_, p) => '<div class="sheet">' + tagImages.slice(p * layout.capacity, (p + 1) * layout.capacity).map(src => `<img src="${src}" alt="Buffet tag">`).join('') + '</div>').join('');
+      await Promise.all(Array.from(win.document.images).map(img => img.decode())); win.focus(); win.print();
+    } catch { win.close(); setMessage('We couldn’t prepare printing. Check your images and try again.'); } finally { setBusy(false); }
+  }
+  return <div className="app-shell">
+    <header className="topbar"><a href="/" className="brand"><span className="brand-icon"><Leaf size={22} /></span><span>Buffet<span className="brand-light"> Tag Print</span></span></a><span className="topbar-caption">A little detail. A beautiful table.</span><span className="local-badge"><span />Designed to be simple</span></header>
+    <main className="main-content"><div className="page-heading"><div><div className="eyebrow">THE FINISHING TOUCH</div><h1>Beautiful tags, ready to serve.</h1><p>Give every dish a name. Make every table your own.</p></div><div className="heading-actions"><button className="button secondary" disabled={!ready || busy || !names.length || !layout.capacity} onClick={printTags}><Printer size={17} />Print tags</button><button className="button primary" disabled={!ready || busy || !names.length || !layout.capacity} onClick={exportPdf}><ArrowDownToLine size={17} />{busy ? 'Preparing…' : 'Download PDF'}</button></div></div>
+    {message && <div role="status" className="status-message">{message}<button aria-label="Dismiss message" onClick={() => setMessage('')}><X size={16} /></button></div>}
+    <div className="designer"><aside className="editor"><div className="editor-header"><span><SlidersHorizontal size={17} />Tag settings</span><button title="Reset design settings" aria-label="Reset design settings" onClick={() => { setSettings(DEFAULTS); setZoom(100); setMessage('Design settings reset. Your tag names are unchanged.'); }}><RotateCcw size={16} /></button></div>
+      <Section icon={<FileText size={17} />} title="Your tag names" badge={`${names.length} tags`}><p className="section-description">One dish per line. Paste your whole menu.</p><textarea aria-label="Tag names" value={text} onChange={e => setText(e.target.value)} placeholder="Garden Salad&#10;Creamy Tomato Soup&#10;Grilled Chicken" rows={6} /><div className="textarea-footer"><span>Each line becomes a tag</span><button onClick={() => setText('')}>Clear all</button></div></Section>
+      <div className="editor-tabs"><button className={tab === 'design' ? 'active' : ''} onClick={() => setTab('design')}><Type size={15} />Design</button><button className={tab === 'layout' ? 'active' : ''} onClick={() => setTab('layout')}><LayoutGrid size={15} />Size & layout</button></div>
+      {tab === 'design' ? <><Section icon={<Type size={17} />} title="Typography"><label className="field-label">Font family<Choice label="Font family" value={settings.font} options={FONTS} onChange={v => change('font', v)} /></label><div className="field-row">{numberField('fontSize', 'Font size', 8, 72, 'pt')}<label className="field-label">Text color<span className="color-input"><input type="color" aria-label="Text color" value={settings.color} onChange={e => change('color', e.target.value)} /><span>{settings.color.toUpperCase()}</span></span></label></div></Section>
+      <Section icon={<ImagePlus size={17} />} title="Background"><label className="field-label">Background color<span className="color-input"><input type="color" aria-label="Background color" value={settings.background} onChange={e => change('background', e.target.value)} /><span>{settings.background.toUpperCase()}</span><span className="color-hint">Custom</span></span></label><label className="upload-box"><input aria-label="Upload background image" type="file" accept="image/png,image/jpeg,image/webp" onChange={e => { void upload(e.target.files?.[0], 'image'); e.target.value = ''; }} /><ImagePlus size={19} /><span>{settings.image ? 'Replace background image' : 'Upload background image'}</span><small>PNG, JPG or WebP</small></label>{settings.image && <div className="uploaded-options"><button className="remove-upload" onClick={() => change('image', '')}><X size={13} />Remove image</button><label className="field-label">Image fit<Choice label="Image fit" value={settings.fit} options={['cover', 'contain', 'fill']} onChange={v => change('fit', v as TagSettings['fit'])} /></label></div>}<div className="range-label"><label htmlFor="opacity">Image opacity</label><span>{settings.opacity}%</span></div><input id="opacity" className="range" type="range" min="0" max="100" value={settings.opacity} onChange={e => change('opacity', Number(e.target.value))} /><div className="range-endpoints"><span>Transparent</span><span>Solid</span></div></Section>
+      <Section icon={<Upload size={17} />} title="Your branding"><p className="section-description">Add a logo at the bottom of each tag.</p><label className="upload-box compact"><input aria-label="Upload logo" type="file" accept="image/png,image/jpeg,image/webp" onChange={e => { void upload(e.target.files?.[0], 'logo'); e.target.value = ''; }} /><Upload size={17} /><span>{settings.logo ? 'Replace logo' : 'Upload your logo'}</span></label>{settings.logo && <div className="logo-settings">{numberField('logoSize', 'Logo width', 5, 60, 'mm')}<button className="remove-upload" onClick={() => change('logo', '')}><X size={13} />Remove logo</button></div>}</Section>
+      <Section icon={<ScanLine size={17} />} title="Tag style"><div className="style-options">{(['classic', 'minimal'] as const).map(style => <button key={style} aria-label={style === 'classic' ? 'Classic' : 'Minimal'} className={settings.style === style ? 'selected' : ''} onClick={() => change('style', style)}><span className={`style-sample ${style}`}><span>Garden Salad</span></span><span>{style === 'classic' ? 'Classic' : 'Minimal'}{settings.style === style && <Check size={13} />}</span></button>)}</div></Section></> : <><Section icon={<LayoutGrid size={17} />} title="Tag dimensions"><div className="recommendation"><Check size={14} />Recommended: 90 × 65 mm</div><div className="field-row">{numberField('width', 'Width', 20, 280, 'mm')}{numberField('height', 'Height', 15, 280, 'mm')}</div>{numberField('gap', 'Gap between tags', 0, 30, 'mm')}<p className="section-description">Dimensions are the final printed size of each tag.</p></Section><Section icon={<FileText size={17} />} title="Paper setup"><label className="field-label">Orientation<Choice label="Orientation" value={settings.landscape ? 'Landscape' : 'Portrait'} options={['Landscape', 'Portrait']} onChange={v => change('landscape', v === 'Landscape')} /></label><div className="paper-info"><span>Paper size</span><strong>A4 · {layout.pageWidth} × {layout.pageHeight} mm</strong></div><div className="paper-info"><span>Print quality</span><strong>600 dpi</strong></div><div className="paper-info"><span>Safe margin</span><strong>8 mm minimum</strong></div></Section><div className="layout-tip"><Info size={17} /><p>Tags are centered on each sheet. Extra names automatically flow onto the next page.</p></div></>}
+      <div className="privacy-note"><Leaf size={13} />Your images stay in this browser session.</div>
+    </aside>
+    <section className="workspace" aria-label="Live preview"><div className="preview-toolbar"><div><span className="preview-title">Live preview</span><span className="live-dot" /> <span className="preview-subtitle">Updates as you design</span></div><span className="paper-badge">A4 · {settings.landscape ? 'Landscape' : 'Portrait'}</span></div><div className="preview-meta"><span><LayoutGrid size={14} />{settings.width} × {settings.height} mm <span className="meta-divider">/</span> {settings.gap} mm gap</span><label>Cut guides<Switch aria-label="Cut guides" checked={settings.guides} onCheckedChange={v => change('guides', v)} /></label></div>
+      <div className="paper-stage"><div className="paper-measure">{layout.pageWidth} mm</div><div className="paper" style={{ aspectRatio: `${layout.pageWidth}/${layout.pageHeight}`, width: `${zoom}%` }}><div className="tag-grid" style={{ left: `${layout.left / layout.pageWidth * 100}%`, top: `${layout.top / layout.pageHeight * 100}%`, width: `${(layout.columns * settings.width + Math.max(0, layout.columns - 1) * settings.gap) / layout.pageWidth * 100}%`, gridTemplateColumns: `repeat(${Math.max(1, layout.columns)},minmax(0,1fr))`, columnGap: `${settings.gap / Math.max(1, layout.columns * settings.width + (layout.columns - 1) * settings.gap) * 100}%`, height: `${(layout.rows * settings.height + Math.max(0, layout.rows - 1) * settings.gap) / layout.pageHeight * 100}%`, gridTemplateRows: `repeat(${Math.max(1, layout.rows)},minmax(0,1fr))`, rowGap: `${settings.gap / Math.max(1, layout.rows * settings.height + (layout.rows - 1) * settings.gap) * 100}%` }}>{layout.capacity > 0 && names.slice(currentPage * layout.capacity, (currentPage + 1) * layout.capacity).map((name, i) => <TagCanvas key={`${currentPage}-${i}`} name={name} settings={settings} />)}</div>{!names.length && <div className="empty-preview"><FileText size={34} /><h3>Your menu starts here</h3><p>Add tag names on the left to see them on paper.</p><button className="button secondary" onClick={() => setText(EXAMPLES)}>Use example menu</button></div>}{!layout.capacity && <div className="empty-preview"><Info size={30} /><h3>This tag size doesn’t fit</h3><p>Reduce the dimensions in Size & layout.</p></div>}</div><div className="paper-caption">{layout.pageWidth} × {layout.pageHeight} mm <span>·</span> Actual print proportions</div></div>
+      <div className="preview-bottom"><div className="pagination"><button aria-label="Previous page" disabled={currentPage === 0} onClick={() => setPage(p => p - 1)}><ChevronLeft size={17} /></button><span>Page {pages ? currentPage + 1 : 0} of {pages}</span><button aria-label="Next page" disabled={currentPage + 1 >= pages} onClick={() => setPage(p => p + 1)}><ChevronRight size={17} /></button></div><div className="zoom-controls"><button aria-label="Zoom out" disabled={zoom <= 60} onClick={() => setZoom(z => z - 10)}><Minus size={15} /></button><span>{zoom}%</span><button aria-label="Zoom in" disabled={zoom >= 140} onClick={() => setZoom(z => z + 10)}><Plus size={15} /></button></div></div>
+      <div className="export-note"><span className="export-icon"><Printer size={20} /></span><div><strong>From screen to table, perfectly.</strong><p>Exported at 600 dpi for crisp, print-ready tags. Print at 100% scale for accurate sizing.</p></div><span className="quality-badge">PRINT READY</span></div>
+      <div className="sheet-summary"><span><Check size={14} />{names.length} tags</span><span>{layout.capacity} tags per sheet</span><span>{pages} {pages === 1 ? 'sheet' : 'sheets'}</span><span>600 dpi PDF</span></div>
+    </section></div><footer className="page-footer"><span>Made for thoughtful hosts and beautiful buffets.</span><span>Design. Download. Serve.</span></footer></main></div>;
 }

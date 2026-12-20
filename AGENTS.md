@@ -28,3 +28,7 @@ use the editor.
   own key and store it in Secrets.
 - **Secrets.** Lovable manages them. Do not put secret values in the repo.
 <!-- LOVABLE:END -->
+
+## App architecture
+- Keep the tag layout calculations in `src/lib/tag-layout.ts` and use the same canvas renderer for preview and 600 dpi PDF output so printed tags match the editor.
+- The editor is session-only and processes uploads locally; no accounts or stored projects are required for this printing tool.

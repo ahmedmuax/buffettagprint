@@ -1,11 +1,11 @@
-import { pixelSize, type TagSettings } from './tag-layout';
+import { displayName, textGeometry, pixelSize, type TagSettings } from './tag-layout';
 async function loadImage(src: string) { const image = new Image(); image.src = src; await image.decode(); return image; }
 export async function renderTag(canvas: HTMLCanvasElement, name: string, s: TagSettings, dpi = 150) {
   const fontStylesheet = document.querySelector<HTMLLinkElement>('link[href*="fonts.googleapis.com"]');
   if (fontStylesheet && !fontStylesheet.sheet) {
     await new Promise<void>(resolve => { fontStylesheet.addEventListener('load', () => resolve(), { once: true }); fontStylesheet.addEventListener('error', () => resolve(), { once: true }); setTimeout(resolve, 5000); });
   }
-  await document.fonts.load(`400 24px "${s.font}"`);
+  await Promise.all([document.fonts.load(`${s.italic ? 'italic' : 'normal'} ${s.bold ? 700 : 400} 24px "${s.font}"`), document.fonts.load(`400 24px "${s.font}"`)]);
   const [background, logo] = await Promise.all([s.image ? loadImage(s.image) : null, s.logo ? loadImage(s.logo) : null]);
   canvas.width = pixelSize(s.width, dpi); canvas.height = pixelSize(s.height, dpi);
   const c = canvas.getContext('2d'); if (!c) throw new Error('Canvas is not available.');
@@ -17,27 +17,42 @@ export async function renderTag(canvas: HTMLCanvasElement, name: string, s: TagS
     const bw = s.fit === 'fill' ? w : background.width * scale, bh = s.fit === 'fill' ? h : background.height * scale;
     c.drawImage(background, (w - bw) / 2, (h - bh) / 2, bw, bh); c.restore();
   }
+  if (s.border !== 'none') {
+    c.save(); c.strokeStyle = s.borderColor; c.globalAlpha = s.borderOpacity / 100; c.lineWidth = s.borderWidth * unit;
+    const inset = Math.min(s.borderInset * unit, w / 2 - unit, h / 2 - unit);
+    const frame = (offset: number) => { c.beginPath(); c.roundRect(inset + offset, inset + offset, w - 2 * (inset + offset), h - 2 * (inset + offset), s.border === 'rounded' ? 3 * unit : 0); c.stroke(); };
+    frame(0);
+    if (s.border === 'double' && w - 2 * inset > 3 * unit && h - 2 * inset > 3 * unit) frame(1.2 * unit);
+    c.restore();
+  }
   if (s.style === 'classic') {
-    c.strokeStyle = s.color; c.globalAlpha = .3; c.lineWidth = .18 * unit;
-    c.strokeRect(3.5 * unit, 3.5 * unit, w - 7 * unit, h - 7 * unit); c.globalAlpha = 1;
+    c.strokeStyle = s.color; c.lineWidth = .18 * unit;
     c.save(); c.translate(w / 2, h * .24); c.fillStyle = s.color; c.globalAlpha = .6;
     c.beginPath(); c.moveTo(0, -1.3 * unit); c.lineTo(1.3 * unit, 0); c.lineTo(0, 1.3 * unit); c.lineTo(-1.3 * unit, 0); c.closePath(); c.fill();
     c.beginPath(); c.moveTo(-12 * unit, 0); c.lineTo(-4 * unit, 0); c.moveTo(4 * unit, 0); c.lineTo(12 * unit, 0); c.stroke(); c.restore();
   }
   let size = s.fontSize * dpi / 72;
-  const maxWidth = w - 14 * unit;
+  const geometry = textGeometry(s);
+  const maxWidth = geometry.maxWidth * unit;
+  c.letterSpacing = `${s.letterSpacing * dpi / 72}px`;
   const linesFor = (fontSize: number) => {
-    c.font = `400 ${fontSize}px "${s.font}"`;
-    const words = name.split(/\s+/), lines: string[] = []; let line = '';
+    c.font = `${s.italic ? 'italic' : 'normal'} ${s.bold ? 700 : 400} ${fontSize}px "${s.font}"`;
+    const words = displayName(name, s).split(/\s+/), lines: string[] = []; let line = '';
     for (const word of words) { const next = line ? `${line} ${word}` : word; if (c.measureText(next).width > maxWidth && line) { lines.push(line); line = word; } else line = next; }
     if (line) lines.push(line); return lines;
   };
   let lines = linesFor(size);
-  while (size > 4 * dpi / 72 && (lines.length * size * 1.2 > h * .4 || lines.some(line => c.measureText(line).width > maxWidth))) { size *= .94; lines = linesFor(size); }
-  c.fillStyle = s.color; c.textAlign = 'center'; c.textBaseline = 'middle';
-  const center = h * (logo ? .49 : .52);
-  lines.forEach((line, i) => c.fillText(line, w / 2, center + (i - (lines.length - 1) / 2) * size * 1.2));
-  if (logo) { const lw = Math.min(s.logoSize, s.width - 14) * unit; const scale = Math.min(lw / logo.width, h * .16 / logo.height); c.drawImage(logo, (w - logo.width * scale) / 2, h * .77, logo.width * scale, logo.height * scale); }
+  while (size > 4 * dpi / 72 && (lines.length * size * s.lineHeight > h * (s.subtitle ? .28 : .4) || lines.some(line => c.measureText(line).width > maxWidth))) { size *= .94; lines = linesFor(size); }
+  c.fillStyle = s.color; c.textAlign = s.align; c.textBaseline = 'middle';
+  const blockHeight = Math.max(1, lines.length) * size * s.lineHeight;
+  const bottomLimit = h * (logo ? .68 : .85) - (s.subtitle ? s.subtitleSize * dpi / 72 * 1.8 : 0);
+  const center = Math.max(h * .32, Math.min(h * s.textPosition / 100, bottomLimit - blockHeight / 2));
+  lines.forEach((line, i) => c.fillText(line, geometry.x * unit, center + (i - (lines.length - 1) / 2) * size * s.lineHeight));
+  if (s.subtitle.trim()) {
+    c.letterSpacing = '0px'; c.font = `400 ${s.subtitleSize * dpi / 72}px "${s.font}"`;
+    c.fillText(s.subtitle.trim(), geometry.x * unit, center + blockHeight / 2 + s.subtitleSize * dpi / 72 * .8, maxWidth);
+  }
+  if (logo) { const lw = Math.min(s.logoSize, s.width - 14) * unit; const scale = Math.min(lw / logo.width, h * .16 / logo.height); const lh = logo.height * scale; c.drawImage(logo, (w - logo.width * scale) / 2, Math.max(h * .72, h - s.logoBottom * unit - lh), logo.width * scale, lh); }
   return canvas;
 }
 export async function makePdf(names: string[], settings: TagSettings) {

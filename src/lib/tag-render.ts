@@ -1,3 +1,4 @@
+import { indicatorsFor, indicatorRows } from './tag-indicators';
 import { displayName, textGeometry, pixelSize, type TagSettings } from './tag-layout';
 async function loadImage(src: string) { const image = new Image(); image.src = src; await image.decode(); return image; }
 export async function renderTag(canvas: HTMLCanvasElement, name: string, s: TagSettings, dpi = 150) {
@@ -31,9 +32,18 @@ export async function renderTag(canvas: HTMLCanvasElement, name: string, s: TagS
     c.beginPath(); c.moveTo(0, -1.3 * unit); c.lineTo(1.3 * unit, 0); c.lineTo(0, 1.3 * unit); c.lineTo(-1.3 * unit, 0); c.closePath(); c.fill();
     c.beginPath(); c.moveTo(-12 * unit, 0); c.lineTo(-4 * unit, 0); c.moveTo(4 * unit, 0); c.lineTo(12 * unit, 0); c.stroke(); c.restore();
   }
-  let size = s.fontSize * dpi / 72;
+  const indicators = indicatorsFor(name, s.indicators);
   const geometry = textGeometry(s);
   const maxWidth = geometry.maxWidth * unit;
+  const badgeFont = s.indicatorSize * dpi / 72;
+  const iconSize = badgeFont * 1.4, badgeGap = badgeFont * .8, rowHeight = badgeFont * 2.1;
+  c.font = `400 ${badgeFont}px "${s.font}"`; c.letterSpacing = '0px';
+  const badgeTexts = indicators.map(item => `${item.group === 'allergen' ? 'Contains ' : ''}${item.label}`);
+  const badgeWidths = badgeTexts.map(label => iconSize + (s.indicatorLabels ? badgeFont * .35 + c.measureText(label).width : 0));
+  const badgeRows = indicatorRows(badgeWidths, maxWidth, badgeGap);
+  const badgeScale = Math.min(1, h * .28 / Math.max(1, badgeRows.length * rowHeight), maxWidth / Math.max(1, ...badgeWidths));
+  const badgeHeight = badgeRows.length * rowHeight * badgeScale;
+  let size = s.fontSize * dpi / 72;
   c.letterSpacing = `${s.letterSpacing * dpi / 72}px`;
   const linesFor = (fontSize: number) => {
     c.font = `${s.italic ? 'italic' : 'normal'} ${s.bold ? 700 : 400} ${fontSize}px "${s.font}"`;
@@ -42,15 +52,34 @@ export async function renderTag(canvas: HTMLCanvasElement, name: string, s: TagS
     if (line) lines.push(line); return lines;
   };
   let lines = linesFor(size);
-  while (size > 4 * dpi / 72 && (lines.length * size * s.lineHeight > h * (s.subtitle ? .28 : .4) || lines.some(line => c.measureText(line).width > maxWidth))) { size *= .94; lines = linesFor(size); }
+  while (size > 4 * dpi / 72 && (lines.length * size * s.lineHeight > h * (indicators.length ? .22 : s.subtitle ? .28 : .4) || lines.some(line => c.measureText(line).width > maxWidth))) { size *= .94; lines = linesFor(size); }
   c.fillStyle = s.color; c.textAlign = s.align; c.textBaseline = 'middle';
   const blockHeight = Math.max(1, lines.length) * size * s.lineHeight;
-  const bottomLimit = h * (logo ? .68 : .85) - (s.subtitle ? s.subtitleSize * dpi / 72 * 1.8 : 0);
+  const bottomLimit = h * (logo ? .68 : .85) - (s.subtitle ? s.subtitleSize * dpi / 72 * 1.8 : 0) - (badgeHeight ? badgeHeight + badgeFont : 0);
   const center = Math.max(h * .32, Math.min(h * s.textPosition / 100, bottomLimit - blockHeight / 2));
   lines.forEach((line, i) => c.fillText(line, geometry.x * unit, center + (i - (lines.length - 1) / 2) * size * s.lineHeight));
   if (s.subtitle.trim()) {
     c.letterSpacing = '0px'; c.font = `400 ${s.subtitleSize * dpi / 72}px "${s.font}"`;
     c.fillText(s.subtitle.trim(), geometry.x * unit, center + blockHeight / 2 + s.subtitleSize * dpi / 72 * .8, maxWidth);
+  }
+  if (indicators.length) {
+    const badgeTop = center + blockHeight / 2 + (s.subtitle.trim() ? s.subtitleSize * dpi / 72 * 1.8 : 0) + badgeFont * .5;
+    c.save(); c.letterSpacing = '0px'; c.font = `400 ${badgeFont}px "${s.font}"`; c.textAlign = 'left';
+    badgeRows.forEach((row, rowIndex) => {
+      const rowWidth = row.reduce((sum, index) => sum + (badgeWidths[index] ?? 0), 0) + Math.max(0, row.length - 1) * badgeGap;
+      const left = s.align === 'left' ? geometry.x * unit : s.align === 'right' ? geometry.x * unit - rowWidth * badgeScale : (w - rowWidth * badgeScale) / 2;
+      c.save(); c.translate(left, badgeTop + rowIndex * rowHeight * badgeScale); c.scale(badgeScale, badgeScale);
+      let x = 0;
+      row.forEach(index => {
+        const item = indicators[index]; if (!item) return;
+        c.save(); c.translate(x, 0); c.scale(iconSize / 24, iconSize / 24); c.strokeStyle = s.color; c.lineWidth = 1.6; c.lineCap = 'round'; c.lineJoin = 'round';
+        item.paths.forEach(path => c.stroke(new Path2D(path))); c.restore();
+        if (s.indicatorLabels) c.fillText(badgeTexts[index] ?? '', x + iconSize + badgeFont * .35, iconSize / 2);
+        x += (badgeWidths[index] ?? 0) + badgeGap;
+      });
+      c.restore();
+    });
+    c.restore();
   }
   if (logo) { const lw = Math.min(s.logoSize, s.width - 14) * unit; const scale = Math.min(lw / logo.width, h * .16 / logo.height); const lh = logo.height * scale; c.drawImage(logo, (w - logo.width * scale) / 2, Math.max(h * .72, h - s.logoBottom * unit - lh), logo.width * scale, lh); }
   return canvas;

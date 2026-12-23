@@ -1,4 +1,7 @@
 # Current tasks
+- [x] Prepare validated reusable designs that keep dish declarations separate.
+- [ ] Add save and reuse controls after the user chooses design files or online accounts.
+- [ ] Verify saving and reuse across sessions with the chosen approach.
 - [x] Create the tag editor and live A4 preview.
 - [x] Add matching 600 dpi PDF export and direct printing.
 - [x] Verify customization, pagination, and downloaded PDF.
